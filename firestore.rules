@@ -73,7 +73,7 @@ service cloud.firestore {
       allow create: if dentro() && nuevo().cliente == uid() && nuevo().chofer == null && nuevo().activo == true && nuevo().pctChofer == 0
         && nuevo().pagoOk == false && existsAfter(/databases/$(db)/documents/pins/$(id))
         && !get(/databases/$(db)/documents/users/$(uid())).data.get('bloqueado', false)
-        && ((nuevo().tipo == 'carrera' && nuevo().estado == 'buscando' && nuevo().buscaChofer == true && nuevo().storeOwner == null
+        && ((nuevo().tipo == 'carrera' && nuevo().estado == 'buscando' && nuevo().buscaChofer == true && nuevo().storeOwner == null && ajustes().activos[nuevo().servicio] == true
               && nuevo().precio is int && nuevo().precio >= ajustes().tarifas[nuevo().servicio].min && nuevo().precio <= 20000)
           || (nuevo().tipo == 'pedido' && nuevo().estado == 'nuevo' && nuevo().buscaChofer == false && tienda().estado == 'activo' && tienda().abierto
               && nuevo().storeOwner == tienda().owner && nuevo().pctTienda == pctDe(tienda()) && nuevo().items.size() > 0

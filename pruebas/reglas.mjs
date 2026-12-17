@@ -9,7 +9,7 @@ const T = { moto: { min: 100 }, carro: { min: 200 }, envio: { min: 100 }, delive
 let n = 0; const ok = async (t, p) => { try { await p; n++; } catch (e) { console.error("FALLA:", t, "\n", e.message); process.exitCode = 1; } };
 await env.withSecurityRulesDisabled(async (c) => {
   const d = c.firestore(), s = (r, x) => setDoc(doc(d, r), x);
-  await s("config/app", { pctTienda: 7, pctChofer: 10, tarifas: T }); await s("admins/jefe", { ok: true });
+  await s("config/app", { pctTienda: 7, pctChofer: 10, tarifas: T, activos: { moto: true, carro: false, envio: true, delivery: true } }); await s("admins/jefe", { ok: true });
   for (const u of ["ana", "luis", "jose", "pepe", "mala"]) await s("users/" + u, { nombre: u, email: u + "@x.com", telefono: "0" });
   await s("stores/t1", { owner: "luis", estado: "activo", abierto: true, plan: "comision", pct: 7, gratisHasta: 0, nombre: "T" });
   await s("stores/t2", { owner: "luis", estado: "activo", abierto: true, plan: "fundador", pct: 7, gratisHasta: Date.now() + 1e9, nombre: "F" });
@@ -28,6 +28,7 @@ await ok("no con comisión alterada", no(crear(ana, "p2", ped({ pctTienda: 0 }))
 await ok("fundador sin comisión", si(crear(ana, "p3", ped({ store: "t2", pctTienda: 0, modo: "retiro", envio: 0 }))));
 await ok("no a nombre de otro", no(crear(mala, "p4", ped())));
 await ok("no carrera por debajo de la mínima", no(crear(ana, "c0", car({ precio: 10 }))));
+await ok("no servicio apagado", no(crear(ana, "c9", car({ servicio: "carro", precio: 400 }))));
 await ok("extraño no lee pedido", no(getDoc(doc(mala, "orders/p1"))));
 await ok("sin sesión no lee pedido", no(getDoc(doc(nadie, "orders/p1"))));
 await ok("comercio lee sus activos", si(getDocs(query(collection(luis, "orders"), where("storeOwner", "==", "luis"), where("activo", "==", true)))));

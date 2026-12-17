@@ -21,6 +21,8 @@ export const AJUSTES = {
     envio: { min: 100, incluye: 2, km: 30 },
     delivery: { min: 100, incluye: 2, km: 30 },
   },
+  // Lo que está encendido. Sirve para lanzar por etapas y para apagar las carreras hasta tener los permisos.
+  activos: { delivery: true, envio: true, moto: true, carro: true },
   recargoNoche: 20, // % de 9 pm a 6 am
   factorVia: 1.35, // la vía real es más larga que la línea recta
   pctTienda: 7,

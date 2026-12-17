@@ -22,7 +22,7 @@ function Via({ enLinea, aj }) {
 }
 
 export function Inicio({ c, ir }) {
-  const { aj, yo, tiendas, activas } = c;
+  const { aj, yo, tiendas, activas } = c, pasajeros = aj.activos.moto || aj.activos.carro, hayCarrera = pasajeros || aj.activos.envio;
   const [cat, setCat] = useState("todo"), [q, setQ] = useState("");
   const enLinea = useVer((s) => db.lista("online", [["ts", ">=", Date.now() - 12 * 60000]], s, 100), []);
   const lista = useMemo(() => (tiendas || []).filter((s) => (cat === "todo" || s.categoria === cat) && (s.nombre + " " + s.descripcion).toLowerCase().includes(q.toLowerCase())).sort((a, b) => estaAbierto(b) - estaAbierto(a) || a.nombre.localeCompare(b.nombre)), [tiendas, cat, q]);
@@ -30,7 +30,7 @@ export function Inicio({ c, ir }) {
   return <><div class="frente"><div class="fila"><Marca /><h1 style={{ flex: 1, fontSize: "1.35rem" }}>Urao</h1><small class="num">BCV {aj.tasa.toLocaleString("es-VE")}</small></div>
     <h1>{yo ? `¿Qué necesitas, ${yo.nombre.split(" ")[0]}?` : "¿Qué necesitas hoy?"}</h1>
     <div class="dosmodos"><button type="button" class="modo" onClick={() => ir("mapa")}><Icono n="bolsa" t={30} /><span><b>Pedir algo</b><small>Comida, bodega, farmacia</small></span></button>
-      <button type="button" class="modo sol" onClick={() => ir("carrera")}><Icono n="moto" t={30} /><span><b>Pedir carrera</b><small>Moto, carro o encomienda</small></span></button></div>
+      {hayCarrera && <button type="button" class="modo sol" onClick={() => ir("carrera")}><Icono n={pasajeros ? "moto" : "envio"} t={30} /><span><b>{pasajeros ? "Pedir carrera" : "Enviar paquete"}</b><small>{["moto", "carro", "envio"].filter((k) => aj.activos[k]).map((k) => SERVICIO[k]).join(", ")}</small></span></button>}</div>
     <Via aj={aj} enLinea={enLinea?.length || 0} /><small>{enLinea === undefined ? "" : enLinea.length ? `${enLinea.length} ${enLinea.length === 1 ? "chofer" : "choferes"} en línea ahora` : "No hay choferes en línea ahora mismo"}</small></div>
     <main>
       {activas.map((o) => <button type="button" key={o.id} class="carta alerta fila entre" style={{ textAlign: "left" }} onClick={() => ir("orden", o.id)}><span><b>{o.tipo === "carrera" ? `Tu ${SERVICIO[o.servicio].toLowerCase()}` : o.storeNombre}</b><br /><small>{ETIQUETA[o.estado]}</small></span><span class="btn sol chico">Ver</span></button>)}
@@ -77,17 +77,17 @@ export function Tienda({ id, c, ir, atras }) {
 
 export function Pagar({ id, c, ir, atras }) {
   const { aj, u, yo, carrito, setCarrito } = c, s = useVer((f) => db.ver(`stores/${id}`, f), [id]);
-  const [modo, setModo] = useState(null), [dest, setDest] = useState(yo?.direcciones?.[0] || null), [elegir, setElegir] = useState(false), [pago, setPago] = useState(null), [nota, setNota] = useState("");
-  useEffect(() => { if (s && !modo) setModo(s.delivery ? "delivery" : "retiro"); }, [s]);
+  const [modo, setModo] = useState(null), [dest, setDest] = useState(yo?.direcciones?.[0] || null), [elegir, setElegir] = useState(false), [pago, setPago] = useState(null), [nota, setNota] = useState(""), lleva = (x) => x.delivery && (x.deliveryPropio || aj.activos.delivery);
+  useEffect(() => { if (s && !modo) setModo(lleva(s) || !s.retiro ? "delivery" : "retiro"); }, [s]);
   if (!s || !modo) return <Cargando />;
   const sub = carrito.items.reduce((t, i) => t + i.cant * i.precio, 0), app = modo === "delivery" && !s.deliveryPropio;
   const km = dest ? kmVia(s, dest, aj) : 0, envio = modo === "retiro" ? 0 : s.deliveryPropio ? s.envioPropio : dest ? tarifa("delivery", km, aj) : 0;
   const metodos = s.metodos.filter((m) => !(app && m === "efectivo") && !(modo === "delivery" && m === "punto")), elegido = metodos.includes(pago) ? pago : metodos[0];
-  const falta = !estaAbierto(s) ? "El negocio cerró" : sub < (s.minimo || 0) ? `Faltan ${usd(s.minimo - sub)} para el mínimo` : modo === "delivery" && !dest ? "Elige dónde entregar" : !elegido ? "Este negocio solo recibe efectivo: elige retirar" : "";
+  const falta = modo === "delivery" && !lleva(s) ? "El delivery está en pausa" : !estaAbierto(s) ? "El negocio cerró" : sub < (s.minimo || 0) ? `Faltan ${usd(s.minimo - sub)} para el mínimo` : modo === "delivery" && !dest ? "Elige dónde entregar" : !elegido ? "Este negocio solo recibe efectivo: elige retirar" : "";
   if (!carrito.items.length) return <><Cabeza t="Tu pedido" atras={atras} /><Vacio icono="bolsa" t="Tu pedido está vacío">Vuelve al negocio y agrega productos.</Vacio></>;
   return <><Cabeza t={s.nombre} atras={atras} /><main>
     <div class="lista">{carrito.items.map((i) => <div class="total" key={i.id}><span>{i.cant} × {i.nombre}</span><span class="num">{usd(i.cant * i.precio)}</span></div>)}</div>
-    <section class="pila"><h2>¿Cómo lo quieres?</h2>{s.delivery && <button type="button" class={"radio " + (modo === "delivery" ? "on" : "")} aria-pressed={modo === "delivery"} onClick={() => setModo("delivery")}><Icono n="moto" /><span class="llena"><b>Que me lo lleven</b><br /><small>{s.deliveryPropio ? `Lo lleva el negocio, ${usd(s.envioPropio)}` : "Lo lleva un motorizado de Urao"}</small></span></button>}
+    <section class="pila"><h2>¿Cómo lo quieres?</h2>{lleva(s) && <button type="button" class={"radio " + (modo === "delivery" ? "on" : "")} aria-pressed={modo === "delivery"} onClick={() => setModo("delivery")}><Icono n="moto" /><span class="llena"><b>Que me lo lleven</b><br /><small>{s.deliveryPropio ? `Lo lleva el negocio, ${usd(s.envioPropio)}` : "Lo lleva un motorizado de Urao"}</small></span></button>}
       {s.retiro && <button type="button" class={"radio " + (modo === "retiro" ? "on" : "")} aria-pressed={modo === "retiro"} onClick={() => setModo("retiro")}><Icono n="bolsa" /><span class="llena"><b>Lo retiro yo</b><br /><small>Te avisamos cuando esté listo, sin costo</small></span></button>}</section>
     {modo === "delivery" && <section class="pila"><h2>Entregar en</h2><button type="button" class="radio" onClick={() => setElegir(true)}><Icono n="pin" /><span class="llena">{dest ? <><b>{dest.nombre || dest.ref}</b><br /><small>{dest.nombre ? dest.ref : ""} {kmT(km)} km aprox.</small></> : <b>Elegir en el mapa</b>}</span><Icono n="ir" t={18} /></button></section>}
     <section class="pila"><h2>Pago de los productos</h2>{metodos.map((m) => <button type="button" key={m} class={"radio " + (elegido === m ? "on" : "")} aria-pressed={elegido === m} onClick={() => setPago(m)}><Icono n={m === "efectivo" ? "billete" : "dinero"} /><span class="llena"><b>{PAGOS[m]}</b>{m === "pago_movil" && <><br /><small>Verás los datos del negocio al enviar el pedido</small></>}</span></button>)}
@@ -99,14 +99,14 @@ export function Pagar({ id, c, ir, atras }) {
 }
 
 export function Carrera({ c, ir, atras }) {
-  const { aj, u, yo } = c, [a, setA] = useState(null), [b, setB] = useState(null), [cual, setCual] = useState(null), [sv, setSv] = useState("moto"), [pago, setPago] = useState("efectivo"), [nota, setNota] = useState("");
+  const { aj, u, yo } = c, serv = ["moto", "carro", "envio"].filter((k) => aj.activos[k]), [a, setA] = useState(null), [b, setB] = useState(null), [cual, setCual] = useState(null), [sv, setSv] = useState(serv[0]), [pago, setPago] = useState("efectivo"), [nota, setNota] = useState("");
   const enLinea = useVer((s) => db.lista("online", [["ts", ">=", Date.now() - 12 * 60000]], s, 100), []);
   const km = a && b ? kmVia(a, b, aj) : 0, hay = (t) => (enLinea || []).filter((x) => x.tipo === t).length;
-  return <><Cabeza t="Pedir carrera" atras={atras} /><main>
+  return <><Cabeza t={serv.length === 1 && sv === "envio" ? "Enviar paquete" : "Pedir carrera"} atras={atras} /><main>
     <div class="lista"><button type="button" class="fila" onClick={() => setCual("a")}><span style={{ color: "var(--laguna)" }}><Icono n="pin" /></span><span class="llena"><small>Te buscan en</small><br /><b>{a?.ref || "Elige dónde estás"}</b></span><Icono n="ir" t={18} /></button>
       <button type="button" class="fila" onClick={() => setCual("b")}><span style={{ color: "var(--mal)" }}><Icono n="pin" /></span><span class="llena"><small>Vas a</small><br /><b>{b?.ref || "Elige tu destino"}</b></span><Icono n="ir" t={18} /></button></div>
     {a && b && <Mapa aj={aj} centro={a} puntos={[{ ...a, etiqueta: "Salida" }, { ...b, tipo: "destino", etiqueta: "Destino" }]} linea={[a, b]} alto="200px" />}
-    <section class="pila"><h2>{a && b ? `${kmT(km)} km aprox.` : "Servicio"}</h2>{["moto", "carro", "envio"].map((k) => { const t = k === "carro" ? "carro" : "moto"; return <button type="button" key={k} class={"radio " + (sv === k ? "on" : "")} aria-pressed={sv === k} onClick={() => setSv(k)}><Icono n={k} /><span class="llena"><b>{SERVICIO[k]}</b><br /><small>{k === "moto" ? "Una persona, con casco" : k === "carro" ? "Hasta 4 personas" : "Llevamos tu paquete en moto"}. {hay(t) ? `${hay(t)} en línea` : "Sin choferes ahora"}</small></span><span style={{ textAlign: "right" }}>{a && b ? <Dinero c={tarifa(k, km, aj)} tasa={aj.tasa} /> : <small>desde {usd(tarifa(k, 0, aj))}</small>}</span></button>; })}</section>
+    <section class="pila"><h2>{a && b ? `${kmT(km)} km aprox.` : "Servicio"}</h2>{serv.map((k) => { const t = k === "carro" ? "carro" : "moto"; return <button type="button" key={k} class={"radio " + (sv === k ? "on" : "")} aria-pressed={sv === k} onClick={() => setSv(k)}><Icono n={k} /><span class="llena"><b>{SERVICIO[k]}</b><br /><small>{k === "moto" ? "Una persona, con casco" : k === "carro" ? "Hasta 4 personas" : "Llevamos tu paquete en moto"}. {hay(t) ? `${hay(t)} en línea` : "Sin choferes ahora"}</small></span><span style={{ textAlign: "right" }}>{a && b ? <Dinero c={tarifa(k, km, aj)} tasa={aj.tasa} /> : <small>desde {usd(tarifa(k, 0, aj))}</small>}</span></button>; })}</section>
     {esNoche() && <p class="s"><Icono n="luna" t={15} /> Tarifa nocturna: {aj.recargoNoche}% más de 9 pm a 6 am. Ya está incluida.</p>}
     <section class="pila"><h2>Pago al chofer</h2><Chips v={pago} on={setPago} ops={[["efectivo", "Efectivo", "billete"], ["pago_movil", "Pago móvil", "dinero"]]} /></section>
     <Campo t={sv === "envio" ? "¿Qué enviamos y quién recibe?" : "Nota para el chofer"}><input value={nota} maxLength={200} onInput={(e) => setNota(e.currentTarget.value)} placeholder={sv === "envio" ? "Un sobre, lo recibe María, 0414…" : "Llevo un bolso grande"} /></Campo>

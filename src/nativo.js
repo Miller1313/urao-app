@@ -21,7 +21,7 @@ export function seguirGPS(cb, error) {
   if (esApp) {
     let id = null, fin = false;
     Fondo.addWatcher({ backgroundTitle: "Urao: estás en línea", backgroundMessage: "Recibiendo servicios", requestPermissions: true, stale: false, distanceFilter: 25 },
-      (p, e) => { if (e) error?.(new Error("Activa el permiso de ubicación «Todo el tiempo» en los ajustes del teléfono.")); else if (p) cb({ lat: p.latitude, lng: p.longitude }); })
+      (p, e) => { if (e) error?.(new Error("Activa el GPS y da permiso de ubicación precisa a Urao en los ajustes del teléfono.")); else if (p) cb({ lat: p.latitude, lng: p.longitude }); })
       .then((x) => { id = x; if (fin) Fondo.removeWatcher({ id }); });
     return () => { fin = true; if (id) Fondo.removeWatcher({ id }); };
   }
