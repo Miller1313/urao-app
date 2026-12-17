@@ -1,0 +1,57 @@
+name: Probar y compilar APK
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write }
+concurrency: { group: apk, cancel-in-progress: true }
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm install --no-audit --no-fund
+      - name: Cuentas del negocio
+        run: node pruebas/negocio.mjs
+      - name: Reglas de seguridad
+        run: npx --yes firebase-tools@latest emulators:exec --only firestore --project demo-urao "node pruebas/reglas.mjs"
+  apk:
+    needs: pruebas
+    runs-on: ubuntu-latest
+    env:
+      FIRMA_B64: ${{ secrets.FIRMA_B64 }}
+      FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm install --no-audit --no-fund && npm run build
+      - name: Crear proyecto Android
+        run: npx cap add android && npx cap sync android && node scripts/ajustar-android.cjs
+      - name: Recuperar la firma de prueba
+        uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: firma-prueba-urao }
+      - name: Crear la firma de prueba si no existe
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - name: Compilar
+        run: |
+          chmod +x android/gradlew
+          if [ -n "$FIRMA_B64" ]; then
+            echo "$FIRMA_B64" | base64 -d > firma.jks
+            (cd android && ./gradlew assembleRelease --no-daemon) && cp android/app/build/outputs/apk/release/app-release.apk Urao.apk
+          else
+            (cd android && ./gradlew assembleDebug --no-daemon) && cp android/app/build/outputs/apk/debug/app-debug.apk Urao.apk
+          fi
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Urao 1.0.${{ github.run_number }}
+          body: Descarga Urao.apk desde tu teléfono Android e instálalo.
+          files: Urao.apk

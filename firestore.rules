@@ -1,0 +1,151 @@
+rules_version = '2';
+// Urao: quién puede leer y cambiar cada cosa. Se pega en Firebase > Firestore > Reglas.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function uid() { return request.auth.uid; }
+    function dentro() { return request.auth != null; }
+    function admin() { return dentro() && exists(/databases/$(db)/documents/admins/$(uid())); }
+    function antes() { return resource.data; }
+    function nuevo() { return request.resource.data; }
+    function cambia(ks) { return nuevo().diff(antes()).affectedKeys().hasOnly(ks); }
+    function ajustes() { return get(/databases/$(db)/documents/config/app).data; }
+    function pctDe(x) { return request.time.toMillis() < x.gratisHasta ? 0 : x.pct; }
+    function comision(monto, pct) { return math.floor(monto * pct / 100.0); }
+    function cerrado(e) { return e in ['completado', 'cancelado', 'rechazado']; }
+
+    match /config/{d} { allow read: if true; allow write: if admin(); }
+    match /admins/{id} { allow get: if dentro() && (id == uid() || admin()); } // se crean a mano en la consola
+
+    match /users/{id} {
+      allow read: if dentro() && (id == uid() || admin());
+      allow create: if dentro() && id == uid() && nuevo().email == request.auth.token.email && !('bloqueado' in nuevo());
+      allow update: if admin() || (dentro() && id == uid() && cambia(['nombre', 'telefono', 'direcciones']));
+    }
+
+    match /stores/{id} {
+      allow read: if antes().estado == 'activo' || (dentro() && antes().owner == uid()) || admin();
+      allow create: if admin() || (dentro() && nuevo().owner == uid() && nuevo().estado == 'pendiente' && nuevo().plan == 'comision'
+        && nuevo().gratisHasta == 0 && nuevo().pct == ajustes().pctTienda);
+      allow update: if admin() || (dentro() && antes().owner == uid()
+        && !nuevo().diff(antes()).affectedKeys().hasAny(['owner', 'estado', 'plan', 'pct', 'gratisHasta', 'creado']));
+      allow delete: if admin();
+      match /products/{p} {
+        allow read: if true;
+        allow write: if dentro() && (get(/databases/$(db)/documents/stores/$(id)).data.owner == uid() || admin());
+      }
+    }
+    match /storePay/{id} {
+      allow read: if dentro();
+      allow write: if dentro() && (get(/databases/$(db)/documents/stores/$(id)).data.owner == uid() || admin());
+    }
+
+    match /drivers/{id} {
+      allow read: if dentro() && (id == uid() || admin());
+      allow create, update: if admin() || (dentro() && id == uid() && (resource == null || antes().estado == 'rechazado')
+        && nuevo().estado == 'pendiente' && nuevo().gratisHasta == 0 && nuevo().pct == ajustes().pctChofer);
+    }
+    match /driverDocs/{id} {
+      allow read: if dentro() && (id == uid() || admin());
+      allow write: if dentro() && id == uid()
+        && (!exists(/databases/$(db)/documents/drivers/$(id)) || get(/databases/$(db)/documents/drivers/$(id)).data.estado == 'rechazado');
+    }
+    match /online/{id} {
+      allow read: if true;
+      allow create, update: if dentro() && id == uid() && nuevo().keys().hasOnly(['tipo', 'ts']) && chofer().estado == 'activo';
+      allow delete: if dentro() && id == uid();
+    }
+    function chofer() { return get(/databases/$(db)/documents/drivers/$(uid())).data; }
+    function esChofer() { return exists(/databases/$(db)/documents/drivers/$(uid())) && chofer().estado == 'activo'; }
+
+    match /orders/{id} {
+      function pin() { return get(/databases/$(db)/documents/pins/$(id)).data.pin; }
+      function tienda() { return get(/databases/$(db)/documents/stores/$(nuevo().store)).data; }
+      function va(de, a) { return antes().estado in de && nuevo().estado == a; }
+      function base() { return nuevo().activo == !cerrado(nuevo().estado); }
+      function cargo(s) { return getAfter(/databases/$(db)/documents/cargos/$(id + s)).data; }
+      function cobraTienda() { return cargo('_t').cuenta == antes().store && cargo('_t').dueno == antes().storeOwner && cargo('_t').monto == comision(antes().subtotal, antes().pctTienda); }
+      function cobraChofer() { return cargo('_c').cuenta == antes().chofer && cargo('_c').dueno == antes().chofer
+        && cargo('_c').monto == comision(antes().tipo == 'carrera' ? antes().precio : antes().envio, antes().pctChofer); }
+
+      allow read: if dentro() && (antes().cliente == uid() || antes().storeOwner == uid() || antes().chofer == uid()
+        || (antes().buscaChofer == true && esChofer()) || admin());
+
+      allow create: if dentro() && nuevo().cliente == uid() && nuevo().chofer == null && nuevo().activo == true && nuevo().pctChofer == 0
+        && nuevo().pagoOk == false && existsAfter(/databases/$(db)/documents/pins/$(id))
+        && !get(/databases/$(db)/documents/users/$(uid())).data.get('bloqueado', false)
+        && ((nuevo().tipo == 'carrera' && nuevo().estado == 'buscando' && nuevo().buscaChofer == true && nuevo().storeOwner == null
+              && nuevo().precio is int && nuevo().precio >= ajustes().tarifas[nuevo().servicio].min && nuevo().precio <= 20000)
+          || (nuevo().tipo == 'pedido' && nuevo().estado == 'nuevo' && nuevo().buscaChofer == false && tienda().estado == 'activo' && tienda().abierto
+              && nuevo().storeOwner == tienda().owner && nuevo().pctTienda == pctDe(tienda()) && nuevo().items.size() > 0
+              && nuevo().subtotal is int && nuevo().subtotal > 0 && nuevo().envio is int && nuevo().envio >= 0));
+
+      // 1. Un chofer activo toma un servicio libre (solo el primero lo logra)
+      allow update: if dentro() && antes().buscaChofer == true && antes().chofer == null && antes().cliente != uid() && esChofer()
+        && nuevo().chofer == uid() && nuevo().buscaChofer == false && nuevo().pctChofer == pctDe(chofer())
+        && cambia(['chofer', 'choferInfo', 'buscaChofer', 'pctChofer', 'estado', 'activo', 'tiempos']) && base()
+        && (antes().tipo == 'carrera' ? va(['buscando'], 'asignado') : nuevo().estado == antes().estado);
+
+      // 2. El chofer asignado avanza, comparte su posición o suelta el servicio
+      allow update: if dentro() && antes().chofer == uid() && antes().activo && base() && (
+        (cambia(['pos']))
+        || (cambia(['estado', 'activo', 'tiempos']) && (va(['asignado'], 'llego') || va(['listo'], 'en_camino')
+            || (antes().tipo == 'carrera' && va(['en_curso'], 'completado') && cobraChofer())))
+        || (cambia(['estado', 'activo', 'tiempos', 'pinDado']) && nuevo().pinDado == pin() && ((antes().tipo == 'carrera' && va(['llego'], 'en_curso'))
+            || (antes().tipo == 'pedido' && va(['en_camino'], 'completado') && cobraTienda() && cobraChofer())))
+        || (cambia(['chofer', 'choferInfo', 'pctChofer', 'pos', 'buscaChofer', 'estado', 'activo', 'tiempos']) && nuevo().chofer == null && nuevo().buscaChofer == true
+            && (antes().tipo == 'carrera' ? va(['asignado', 'llego'], 'buscando') : (nuevo().estado == antes().estado && antes().estado in ['preparando', 'listo']))));
+
+      // 3. El comercio maneja su pedido
+      allow update: if dentro() && antes().storeOwner == uid() && antes().tipo == 'pedido' && antes().activo && base() && (
+        (cambia(['pagoOk']))
+        || (cambia(['buscaChofer', 'entregaPropia']) && antes().modo == 'delivery' && antes().chofer == null && antes().estado in ['preparando', 'listo'])
+        || (cambia(['estado', 'activo', 'tiempos']) && (va(['nuevo'], 'preparando') || va(['preparando'], 'listo')
+            || (va(['listo'], 'en_camino') && antes().entregaPropia && antes().chofer == null)))
+        || (cambia(['estado', 'activo', 'tiempos', 'motivo', 'buscaChofer']) && nuevo().buscaChofer == false && (va(['nuevo'], 'rechazado') || va(['nuevo', 'preparando', 'listo'], 'cancelado')))
+        || (cambia(['estado', 'activo', 'tiempos', 'pinDado']) && antes().chofer == null && nuevo().pinDado == pin() && cobraTienda()
+            && ((antes().modo == 'retiro' && va(['listo'], 'completado')) || (antes().entregaPropia && va(['en_camino'], 'completado')))));
+
+      // 4. El cliente manda la referencia, cancela a tiempo o califica
+      allow update: if dentro() && antes().cliente == uid() && base() && (
+        (cambia(['pagoRef']) && antes().activo && !antes().pagoOk)
+        || (cambia(['estado', 'activo', 'tiempos', 'motivo', 'buscaChofer']) && nuevo().buscaChofer == false && va(['nuevo', 'buscando', 'asignado', 'llego'], 'cancelado'))
+        || (cambia(['calif']) && antes().estado == 'completado' && !('calif' in antes())));
+
+      allow update: if admin();
+    }
+
+    match /pins/{id} {
+      allow get: if dentro() && (antes().cliente == uid());
+      allow create: if dentro() && nuevo().cliente == uid() && nuevo().pin.matches('^[0-9]{4}$')
+        && !exists(/databases/$(db)/documents/orders/$(id)) && getAfter(/databases/$(db)/documents/orders/$(id)).data.cliente == uid();
+      allow update: if dentro() && cambia(['usado']) && getAfter(/databases/$(db)/documents/orders/$(id)).data.pinDado == antes().pin;
+    }
+
+    match /cargos/{id} {
+      function orden() { return /databases/$(db)/documents/orders/$(nuevo().orden); }
+      allow read: if dentro() && (antes().dueno == uid() || admin());
+      allow create: if admin() || (dentro() && (id == nuevo().orden + '_t' || id == nuevo().orden + '_c') && nuevo().pagado == false
+        && get(orden()).data.activo == true && getAfter(orden()).data.estado == 'completado'
+        && (id == nuevo().orden + '_c' ? (nuevo().dueno == get(orden()).data.chofer && nuevo().clase == 'chofer')
+            : (nuevo().dueno == get(orden()).data.storeOwner && nuevo().cuenta == get(orden()).data.store && nuevo().clase == 'tienda')));
+      allow update: if admin();
+    }
+    match /pagos/{id} {
+      allow read: if dentro() && (antes().dueno == uid() || admin());
+      allow create: if dentro() && nuevo().dueno == uid() && nuevo().estado == 'pendiente' && nuevo().monto is int && nuevo().monto > 0
+        && (nuevo().cuenta == uid() || get(/databases/$(db)/documents/stores/$(nuevo().cuenta)).data.owner == uid());
+      allow update: if admin();
+    }
+    match /cuentas/{id} {
+      allow get: if dentro() && (id == uid() || resource == null || antes().dueno == uid() || admin());
+      allow list, write: if admin();
+    }
+    match /resenas/{id} {
+      allow read: if true;
+      allow create: if dentro() && nuevo().cliente == uid() && nuevo().estrellas in [1, 2, 3, 4, 5] && nuevo().comentario.size() <= 300
+        && get(/databases/$(db)/documents/orders/$(id)).data.cliente == uid() && get(/databases/$(db)/documents/orders/$(id)).data.estado == 'completado'
+        && get(/databases/$(db)/documents/orders/$(id)).data.store == nuevo().store && get(/databases/$(db)/documents/orders/$(id)).data.chofer == nuevo().chofer;
+      allow delete: if admin();
+    }
+  }
+}
