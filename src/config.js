@@ -1,10 +1,10 @@
 // Pega aquí la configuración de TU proyecto de Firebase (Configuración del proyecto > Tus apps > Web).
 // Mientras apiKey esté vacío, la app funciona en MODO DEMO con comercios ficticios.
 export const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  appId: "",
+  apiKey: "AIzaSyCjys7EBqEUcgcbDvMo8BjmRtVj1IgRyI0",
+  authDomain: "urao-app.firebaseapp.com",
+  projectId: "urao-app",
+  appId: "1:105093177939:web:2df8594ce756e3ca7a9ca6",
 };
 
 export const APP = "Urao";
